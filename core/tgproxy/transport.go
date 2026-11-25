@@ -10,7 +10,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -288,23 +290,29 @@ func tcpFallback(client net.Conn, dst string, relayInit []byte, cltDec, cltEnc, 
 		}()
 		for {
 			n, err := r.Read(buf)
-			if n > 0 {
-				lastActivity.Store(time.Now().UnixNano())
-				downPending += int64(n)
-				if downPending >= statsFlushBytes {
-					atomic.AddInt64(&stats.bytesDown, downPending)
-					downPending = 0
-				}
-				chunk := buf[:n]
-				tgDec.XORKeyStream(chunk, chunk)
-				cltEnc.XORKeyStream(chunk, chunk)
-				_ = client.SetWriteDeadline(time.Now().Add(ioIdleTimeout))
-				if _, werr := client.Write(chunk); werr != nil {
-					return
-				}
-			}
 			if err != nil {
 				return
+			}
+			for {
+				n, err := r.Read(buf)
+				if n > 0 {
+					lastActivity.Store(time.Now().UnixNano())
+					downPending += int64(n)
+					if downPending >= statsFlushBytes {
+						atomic.AddInt64(&stats.bytesDown, downPending)
+						downPending = 0
+					}
+					chunk := buf[:n]
+					tgDec.XORKeyStream(chunk, chunk)
+					cltEnc.XORKeyStream(chunk, chunk)
+					_ = client.SetWriteDeadline(time.Now().Add(ioIdleTimeout))
+					if _, werr := client.Write(chunk); werr != nil {
+						return
+					}
+				}
+				if err != nil {
+					return
+				}
 			}
 		}
 	}()
@@ -343,8 +351,18 @@ func wsConnectWithDialer(targetIP string, domains []string, timeout time.Duratio
 	return nil, lastResp, lastErr
 }
 
+func cfProxyDialAddress(domain string) string {
+	if raw := strings.TrimSpace(os.Getenv("ZAPRETIFY_CF_IPV4")); raw != "" {
+		if ip := net.ParseIP(raw); ip != nil && ip.To4() != nil {
+			return net.JoinHostPort(ip.String(), "443")
+		}
+	}
+	return net.JoinHostPort(domain, "443")
+}
+
 func dialWSByDomain(domain string, timeout time.Duration) (*websocket.Conn, *http.Response, error) {
 	u := url.URL{Scheme: "wss", Host: domain, Path: "/apiws"}
+	dialAddress := cfProxyDialAddress(domain)
 	dialer := websocket.Dialer{
 		HandshakeTimeout: timeout,
 		Subprotocols:     []string{"binary"},
@@ -353,7 +371,7 @@ func dialWSByDomain(domain string, timeout time.Duration) (*websocket.Conn, *htt
 			InsecureSkipVerify: true,
 		},
 		NetDialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return newUpstreamDialer(timeout).DialContext(ctx, network, addr)
+			return newUpstreamDialer(timeout).DialContext(ctx, "tcp", dialAddress)
 		},
 	}
 	headers := http.Header{}

@@ -33,7 +33,7 @@ const (
 	acceptPollTimeout         = 1 * time.Second
 	acceptBackoffMin          = 5 * time.Millisecond
 	acceptBackoffMax          = 1 * time.Second
-	defaultMaxConns           = 16
+	defaultMaxConns           = 64
 	defaultCFProxyDomain      = "pclead.co.uk"
 	cfProxyFailCooldown       = 1 * time.Minute
 )

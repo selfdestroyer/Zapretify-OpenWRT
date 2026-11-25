@@ -97,13 +97,16 @@ func (m *Manager) Start() error {
 		return fmt.Errorf("в %s не задан ZAPRETIFY_SECRET", m.ConfigPath)
 	}
 	defaults := map[string]string{
-		"ZAPRETIFY_LISTEN_ADDR":  "0.0.0.0",
-		"ZAPRETIFY_PORT":         "1443",
-		"ZAPRETIFY_DPI":          "1",
-		"ZAPRETIFY_NFQWS":        "/tmp/zapretify-nfqws",
-		"ZAPRETIFY_DPI_HOSTLIST": "/tmp/zapretify-hosts.txt",
-		"ZAPRETIFY_DPI_QUEUE":    "200",
-		"ZAPRETIFY_LOG":          "/tmp/zapretify-openwrt.log",
+		"ZAPRETIFY_LISTEN_ADDR":    "0.0.0.0",
+		"ZAPRETIFY_PORT":           "1443",
+		"ZAPRETIFY_DPI":            "1",
+		"ZAPRETIFY_STRATEGY":       "working",
+		"ZAPRETIFY_NFQWS":          "/tmp/zapretify-nfqws",
+		"ZAPRETIFY_DPI_HOSTLIST":   "/tmp/zapretify-hosts.txt",
+		"ZAPRETIFY_LISTS_DIR":      "/tmp/zapretify-lists",
+		"ZAPRETIFY_STRATEGIES_DIR": "/tmp/zapretify-strategies",
+		"ZAPRETIFY_DPI_QUEUE":      "200",
+		"ZAPRETIFY_LOG":            "/tmp/zapretify-openwrt.log",
 	}
 	for key, fallback := range defaults {
 		if valueOr(values, key, "") == "" {

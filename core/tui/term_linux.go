@@ -6,8 +6,37 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+	"time"
 	"unsafe"
 )
+
+func waitInput(timeout time.Duration) (bool, error) {
+	fd := int(os.Stdin.Fd())
+	if fd < 0 || fd >= 1024 {
+		return false, fmt.Errorf("неподдерживаемый дескриптор терминала: %d", fd)
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		var readSet syscall.FdSet
+		readSet.Bits[fd/64] |= 1 << uint(fd%64)
+		remaining := time.Until(deadline)
+		if remaining < 0 {
+			remaining = 0
+		}
+		wait := syscall.NsecToTimeval(remaining.Nanoseconds())
+		ready, err := syscall.Select(fd+1, &readSet, nil, nil, &wait)
+		if err == syscall.EINTR {
+			if time.Now().Before(deadline) {
+				continue
+			}
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return ready > 0, nil
+	}
+}
 
 func makeRawTerminal() (func(), error) {
 	fd := int(os.Stdin.Fd())

@@ -1,19 +1,17 @@
 package dpi
 
 import (
-	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/selfdestroyer/Zapretify-OpenWRT/core/lists"
 	"github.com/selfdestroyer/Zapretify-OpenWRT/core/logger"
 )
 
@@ -22,19 +20,12 @@ const (
 	desyncMark = "0x40000000"
 )
 
-var cloudflareHosts = []string{
-	"kws1.pclead.co.uk",
-	"kws2.pclead.co.uk",
-	"kws3.pclead.co.uk",
-	"kws4.pclead.co.uk",
-	"kws5.pclead.co.uk",
-	"kws203.pclead.co.uk",
-}
-
 type Config struct {
 	EnginePath   string
 	HostlistPath string
+	ListsDir     string
 	Queue        int
+	StrategyID   string
 }
 
 type Runner struct {
@@ -54,6 +45,20 @@ func (r *Runner) Start(cfg Config) error {
 	if cfg.Queue < 0 || cfg.Queue > 65535 {
 		return fmt.Errorf("invalid NFQUEUE number %d", cfg.Queue)
 	}
+	strategyID := strings.TrimSpace(cfg.StrategyID)
+	if strategyID == "" {
+		strategyID = DefaultStrategyID
+	}
+	strategy, err := FindStrategy(strategyID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(cfg.ListsDir) == "" {
+		cfg.ListsDir = lists.DefaultDir
+	}
+	if err := lists.Ensure(cfg.ListsDir); err != nil {
+		return fmt.Errorf("prepare domain lists: %w", err)
+	}
 	info, err := os.Stat(cfg.EnginePath)
 	if err != nil {
 		return fmt.Errorf("nfqws is not accessible: %w", err)
@@ -64,11 +69,6 @@ func (r *Runner) Start(cfg Config) error {
 	if _, err := exec.LookPath("nft"); err != nil {
 		return fmt.Errorf("nft command is not available: %w", err)
 	}
-
-	ips, err := resolveCloudflareIPv4()
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(filepath.Dir(cfg.HostlistPath), 0755); err != nil {
 		return fmt.Errorf("create hostlist directory: %w", err)
 	}
@@ -76,11 +76,28 @@ func (r *Runner) Start(cfg Config) error {
 		return fmt.Errorf("write Cloudflare hostlist: %w", err)
 	}
 
-	cmd := exec.Command(cfg.EnginePath, engineArgs(cfg)...)
+	binDir := ""
+	if strategy.ID != DefaultStrategyID {
+		binDir, err = extractAssets()
+		if err != nil {
+			return err
+		}
+	}
+	args, err := engineArgs(cfg, strategy, binDir)
+	if err != nil {
+		if binDir != "" {
+			_ = os.RemoveAll(binDir)
+		}
+		return err
+	}
+	cmd := exec.Command(cfg.EnginePath, args...)
 	writer := &engineLogWriter{}
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 	if err := cmd.Start(); err != nil {
+		if binDir != "" {
+			_ = os.RemoveAll(binDir)
+		}
 		return fmt.Errorf("start nfqws: %w", err)
 	}
 
@@ -91,6 +108,9 @@ func (r *Runner) Start(cfg Config) error {
 	r.mu.Unlock()
 	go func() {
 		err := cmd.Wait()
+		if binDir != "" {
+			_ = os.RemoveAll(binDir)
+		}
 		close(done)
 		r.mu.Lock()
 		running := r.cmd == cmd
@@ -106,15 +126,15 @@ func (r *Runner) Start(cfg Config) error {
 
 	select {
 	case <-done:
-		return fmt.Errorf("nfqws exited during startup; check NFQUEUE kernel modules")
+		return fmt.Errorf("nfqws exited during startup; check strategy %q and NFQUEUE kernel modules", strategy.ID)
 	case <-time.After(500 * time.Millisecond):
 	}
 
-	if err := applyNFT(cfg.Queue, ips); err != nil {
+	if err := applyNFT(cfg.Queue); err != nil {
 		_ = r.Stop()
 		return err
 	}
-	logger.Log("[dpi] Cloudflare DPI-обход активен: nfqws PID %d, NFQUEUE %d, адресов IPv4: %d", cmd.Process.Pid, cfg.Queue, len(ips))
+	logger.Log("[dpi] DPI-обход активен: стратегия %s, nfqws PID %d, NFQUEUE %d, списки %s", strategy.ID, cmd.Process.Pid, cfg.Queue, cfg.ListsDir)
 	return nil
 }
 
@@ -144,42 +164,36 @@ func (r *Runner) Stop() error {
 	return nil
 }
 
-func engineArgs(cfg Config) []string {
-	return []string{
+func engineArgs(cfg Config, strategy Strategy, binDir string) ([]string, error) {
+	args, err := strategyArgs(strategy, cfg.HostlistPath, cfg.ListsDir, binDir)
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{
 		"--qnum=" + strconv.Itoa(cfg.Queue),
 		"--dpi-desync-fwmark=" + desyncMark,
-		"--filter-tcp=443",
-		"--hostlist=" + cfg.HostlistPath,
-		"--dpi-desync=fake",
-		"--dpi-desync-repeats=6",
-		"--dpi-desync-fake-tls-mod=rnd,dupsid,sni=www.google.com",
-		"--dpi-desync-fooling=ts",
-	}
+	}, args...), nil
 }
 
-func nftScript(queue int, ips []string) string {
+func nftScript(queue int) string {
 	var b strings.Builder
 	b.WriteString("add table inet zapretify\n")
-	b.WriteString("add set inet zapretify cf4 { type ipv4_addr; flags interval; }\n")
-	if len(ips) > 0 {
-		b.WriteString("add element inet zapretify cf4 { ")
-		b.WriteString(strings.Join(ips, ", "))
-		b.WriteString(" }\n")
-	}
 	b.WriteString("add chain inet zapretify predefrag { type filter hook output priority -401; policy accept; }\n")
 	b.WriteString("add chain inet zapretify predefrag_nfqws\n")
 	b.WriteString("add rule inet zapretify predefrag meta mark and 0x40000000 != 0 jump predefrag_nfqws\n")
 	b.WriteString("add rule inet zapretify predefrag_nfqws ip frag-off & 0x1fff != 0 notrack\n")
 	b.WriteString("add rule inet zapretify predefrag_nfqws tcp flags ! syn,rst,ack notrack\n")
 	b.WriteString("add chain inet zapretify postrouting { type filter hook postrouting priority 99; policy accept; }\n")
-	b.WriteString(fmt.Sprintf("add rule inet zapretify postrouting meta mark and 0x40000000 == 0 ip daddr @cf4 tcp dport 443 ct original packets 1-9 queue num %d bypass\n", queue))
+	b.WriteString(fmt.Sprintf("add rule inet zapretify postrouting meta mark and 0x40000000 == 0 tcp dport 443 ct original packets 1-9 queue num %d bypass\n", queue))
+	b.WriteString("add chain inet zapretify forward { type filter hook forward priority 99; policy accept; }\n")
+	b.WriteString(fmt.Sprintf("add rule inet zapretify forward meta mark and 0x40000000 == 0 tcp dport 443 ct original packets 1-9 queue num %d bypass\n", queue))
 	return b.String()
 }
 
-func applyNFT(queue int, ips []string) error {
+func applyNFT(queue int) error {
 	cleanupNFT()
 	cmd := exec.Command("nft", "-f", "-")
-	cmd.Stdin = strings.NewReader(nftScript(queue, ips))
+	cmd.Stdin = strings.NewReader(nftScript(queue))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		cleanupNFT()
@@ -190,34 +204,6 @@ func applyNFT(queue int, ips []string) error {
 
 func cleanupNFT() {
 	_ = exec.Command("nft", "delete", "table", "inet", tableName).Run()
-}
-
-func resolveCloudflareIPv4() ([]string, error) {
-	unique := make(map[string]struct{})
-	var lastErr error
-	for _, host := range cloudflareHosts {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		addresses, err := net.DefaultResolver.LookupIP(ctx, "ip4", host)
-		cancel()
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		for _, ip := range addresses {
-			if v4 := ip.To4(); v4 != nil {
-				unique[v4.String()] = struct{}{}
-			}
-		}
-	}
-	if len(unique) == 0 {
-		return nil, fmt.Errorf("cannot resolve any Telegram Cloudflare endpoint: %w", lastErr)
-	}
-	ips := make([]string, 0, len(unique))
-	for ip := range unique {
-		ips = append(ips, ip)
-	}
-	sort.Strings(ips)
-	return ips, nil
 }
 
 type engineLogWriter struct {

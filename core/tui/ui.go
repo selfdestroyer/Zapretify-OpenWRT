@@ -1,16 +1,16 @@
 package tui
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/selfdestroyer/Zapretify-OpenWRT/core/lists"
 )
 
 type screen int
@@ -19,6 +19,8 @@ const (
 	mainScreen screen = iota
 	logsScreen
 	settingsScreen
+	strategiesScreen
+	listsScreen
 )
 
 type UI struct {
@@ -28,6 +30,8 @@ type UI struct {
 	selected     int
 	message      string
 	revealSecret bool
+	telegramFix  bool
+	benchmark    *strategyBenchmark
 }
 
 func Run(version string) error {
@@ -46,14 +50,28 @@ func Run(version string) error {
 	ui := &UI{manager: manager, version: version}
 	ui.render()
 	for {
+		if ui.benchmark != nil && ui.benchmark.isRunning() {
+			ready, err := waitInput(200 * time.Millisecond)
+			if err != nil {
+				ui.stopBenchmark(true)
+				return err
+			}
+			if !ready {
+				ui.render()
+				continue
+			}
+		}
 		key, err := readKey()
 		if err != nil {
+			ui.stopBenchmark(true)
 			return err
 		}
 		if key == "ctrl-c" {
+			ui.stopBenchmark(true)
 			return nil
 		}
 		if ui.handleKey(key) {
+			ui.stopBenchmark(true)
 			return nil
 		}
 		ui.render()
@@ -62,11 +80,33 @@ func Run(version string) error {
 
 func (u *UI) handleKey(key string) bool {
 	if key == "q" {
+		if u.benchmark != nil && u.benchmark.isRunning() {
+			u.stopBenchmark(false)
+			return false
+		}
 		if u.screen == mainScreen {
 			return true
 		}
 		u.screen = mainScreen
 		u.selected = 0
+		return false
+	}
+	if key == "a" && u.telegramFix {
+		u.addTelegramDomain()
+		return false
+	}
+	if u.screen == listsScreen {
+		if key == "u" {
+			u.updateLists()
+			return false
+		}
+		if key == "i" {
+			u.cycleIPSetMode()
+			return false
+		}
+	}
+	if u.screen == strategiesScreen && key == "u" && (u.benchmark == nil || !u.benchmark.isRunning()) {
+		u.updateStrategies()
 		return false
 	}
 	if key == "r" && u.screen == mainScreen {
@@ -84,7 +124,7 @@ func (u *UI) handleKey(key string) bool {
 	if key != "enter" {
 		return false
 	}
-	if u.screen == mainScreen && u.selected == 6 {
+	if u.screen == mainScreen && u.selected == len(u.mainItems())-1 {
 		return true
 	}
 
@@ -94,6 +134,10 @@ func (u *UI) handleKey(key string) bool {
 		u.selected = 0
 	case settingsScreen:
 		u.handleSettings()
+	case strategiesScreen:
+		u.handleStrategies()
+	case listsScreen:
+		u.handleLists()
 	default:
 		u.handleMain()
 	}
@@ -101,9 +145,22 @@ func (u *UI) handleKey(key string) bool {
 }
 
 func (u *UI) moveSelection(delta int) {
+	if u.benchmark != nil && u.benchmark.isRunning() {
+		return
+	}
 	count := len(u.mainItems())
 	if u.screen == settingsScreen {
 		count = 5
+	}
+	if u.screen == listsScreen {
+		count = len(lists.Tabs)
+	}
+	if u.screen == strategiesScreen {
+		if u.benchmark != nil && len(u.benchmark.snapshot().Finalists) > 0 {
+			count = len(u.benchmark.snapshot().Finalists) + 1
+		} else if strategies, err := u.strategyItems(); err == nil {
+			count = len(strategies) + 3
+		}
 	}
 	if u.screen == logsScreen {
 		u.screen = mainScreen
@@ -121,7 +178,9 @@ func (u *UI) mainItems() []string {
 	return []string{
 		toggle,
 		"Перезапустить",
-		"Проверить Cloudflare",
+		"Проверить Telegram",
+		"Стратегии DPI",
+		"Списки и IPSet",
 		"Журнал событий",
 		"Настройки",
 		"Обновить состояние",
@@ -140,18 +199,20 @@ func (u *UI) handleMain() {
 	case 1:
 		u.message = actionResult("Zapretify перезапущен", u.manager.Restart())
 	case 2:
-		u.message = checkCloudflare()
+		u.checkTelegram()
 	case 3:
-		u.screen = logsScreen
+		u.screen = strategiesScreen
+		u.selected = 0
 	case 4:
-		u.screen = settingsScreen
+		u.screen = listsScreen
 		u.selected = 0
 	case 5:
-		u.message = "Состояние обновлено"
+		u.screen = logsScreen
 	case 6:
-		u.screen = mainScreen
+		u.screen = settingsScreen
 		u.selected = 0
-		u.message = "Для выхода нажмите Q"
+	case 7:
+		u.message = "Состояние обновлено"
 	}
 }
 
@@ -230,6 +291,10 @@ func (u *UI) render() {
 		u.renderLogs()
 	case settingsScreen:
 		u.renderSettings()
+	case strategiesScreen:
+		u.renderStrategies()
+	case listsScreen:
+		u.renderLists()
 	default:
 		u.renderMain()
 	}
@@ -257,7 +322,7 @@ func (u *UI) renderMain() {
 		fmt.Print("DPI-обход:    выключен\n")
 	}
 	fmt.Printf("Telegram:     %s:%s\n", valueOr(values, "ZAPRETIFY_LISTEN_ADDR", "0.0.0.0"), valueOr(values, "ZAPRETIFY_PORT", "1443"))
-	fmt.Printf("Стратегия:    fake ×6, SNI www.google.com, fooling ts\n")
+	fmt.Printf("Стратегия:    %s\n", strategyDisplayName(valueOr(values, "ZAPRETIFY_STRATEGY", "working")))
 	fmt.Printf("Cloudflare:   %s\n", valueOr(values, "ZAPRETIFY_CF_IPV4", "автоматически через DNS"))
 	fmt.Printf("Конфиг:       %s\n\n", u.manager.ConfigPath)
 
@@ -269,6 +334,9 @@ func (u *UI) renderMain() {
 		}
 	}
 	u.renderMessage()
+	if u.telegramFix {
+		fmt.Printf("\n\x1b[36mA — добавить %s в «Мои сайты» и перезапустить\x1b[0m\n", telegramDomain)
+	}
 	fmt.Print("\nСтрелки/J/K — навигация · Enter — выбрать · R — обновить · Q — выход\n")
 }
 
@@ -407,23 +475,6 @@ func actionResult(success string, err error) string {
 		return "Ошибка: " + err.Error()
 	}
 	return success
-}
-
-func checkCloudflare() string {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "wget", "-4", "--no-check-certificate", "-O", "/dev/null", "-T", "12", "https://kws2.pclead.co.uk/apiws")
-	output, err := cmd.CombinedOutput()
-	for _, line := range strings.Split(string(output), "\n") {
-		line = strings.TrimSpace(line)
-		if strings.Contains(line, "HTTP error") || strings.Contains(line, "HTTP/") {
-			return "Cloudflare отвечает: " + line
-		}
-	}
-	if err != nil {
-		return "Cloudflare недоступен: " + strings.TrimSpace(string(output))
-	}
-	return "Cloudflare доступен"
 }
 
 func tailLines(path string, limit int) ([]string, error) {

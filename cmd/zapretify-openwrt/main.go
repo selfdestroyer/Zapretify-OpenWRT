@@ -16,7 +16,7 @@ import (
 	"github.com/selfdestroyer/Zapretify-OpenWRT/core/tui"
 )
 
-const version = "0.0.7"
+const version = "0.0.10"
 
 func envOrDefault(key, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
@@ -91,7 +91,9 @@ func main() {
 		if err := dpiRunner.Start(dpi.Config{
 			EnginePath:   envOrDefault("ZAPRETIFY_NFQWS", "/tmp/zapretify-nfqws"),
 			HostlistPath: envOrDefault("ZAPRETIFY_DPI_HOSTLIST", "/tmp/zapretify-hosts.txt"),
+			ListsDir:     envOrDefault("ZAPRETIFY_LISTS_DIR", "/tmp/zapretify-lists"),
 			Queue:        queue,
+			StrategyID:   envOrDefault("ZAPRETIFY_STRATEGY", dpi.DefaultStrategyID),
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to start DPI bypass: %v\n", err)
 			os.Exit(1)

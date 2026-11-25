@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,39 @@ func TestSaveValuesPreservesUnknownSettings(t *testing.T) {
 	}
 	if info.Mode().Perm() != 0600 {
 		t.Fatalf("config permissions are %o, want 600", info.Mode().Perm())
+	}
+}
+
+func TestSaveValuesQuotesShellUnsafeValues(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "zapretify.env")
+	if err := os.WriteFile(path, []byte("ZAPRETIFY_DPI_STRATEGY=working\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	strategy := "general (SIMPLE FAKE ALT2)"
+	quoted := "provider's strategy"
+	if err := saveValues(path, map[string]string{
+		"ZAPRETIFY_DPI_STRATEGY": strategy,
+		"ZAPRETIFY_TEST_QUOTE":   quoted,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "ZAPRETIFY_DPI_STRATEGY='general (SIMPLE FAKE ALT2)'") {
+		t.Fatalf("strategy was not shell-quoted: %s", content)
+	}
+	if !strings.Contains(content, `ZAPRETIFY_TEST_QUOTE='provider'\''s strategy'`) {
+		t.Fatalf("single quote was not escaped: %s", content)
+	}
+	values, err := loadValues(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if values["ZAPRETIFY_DPI_STRATEGY"] != strategy || values["ZAPRETIFY_TEST_QUOTE"] != quoted {
+		t.Fatalf("quoted values did not round-trip: %#v", values)
 	}
 }
 

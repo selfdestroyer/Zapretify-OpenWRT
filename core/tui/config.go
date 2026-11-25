@@ -25,7 +25,34 @@ func parseEnvLine(line string) (string, string, bool) {
 			return "", "", false
 		}
 	}
-	return key, strings.TrimSpace(value), true
+	return key, parseEnvValue(strings.TrimSpace(value)), true
+}
+
+func parseEnvValue(value string) string {
+	if len(value) >= 2 && value[0] == '\'' && value[len(value)-1] == '\'' {
+		value = value[1 : len(value)-1]
+		return strings.ReplaceAll(value, `'\''`, `'`)
+	}
+	if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+		return value[1 : len(value)-1]
+	}
+	return value
+}
+
+func formatEnvValue(value string) string {
+	safe := value != ""
+	for _, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') ||
+			(char >= '0' && char <= '9') || strings.ContainsRune("_-./:@%,+=", char) {
+			continue
+		}
+		safe = false
+		break
+	}
+	if safe {
+		return value
+	}
+	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
 func loadValues(path string) (map[string]string, error) {
@@ -62,7 +89,7 @@ func saveValues(path string, updates map[string]string) error {
 		if !update {
 			continue
 		}
-		lines[i] = key + "=" + value
+		lines[i] = key + "=" + formatEnvValue(value)
 		seen[key] = true
 	}
 
@@ -77,7 +104,7 @@ func saveValues(path string, updates map[string]string) error {
 		lines = lines[:len(lines)-1]
 	}
 	for _, key := range keys {
-		lines = append(lines, key+"="+updates[key])
+		lines = append(lines, key+"="+formatEnvValue(updates[key]))
 	}
 	content := strings.Join(lines, "\n") + "\n"
 

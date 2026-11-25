@@ -6,7 +6,7 @@
 
 ### Telegram-прокси для всей локальной сети + десинхронизация DPI через `nfqws`
 
-[![Version](https://img.shields.io/badge/Version-0.0.6-00C853?style=flat)](#статус-006)
+[![Version](https://img.shields.io/badge/Version-0.0.7-00C853?style=flat)](#статус-007)
 [![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10-blue?style=flat&logo=openwrt)](#требования)
 [![Architecture](https://img.shields.io/badge/Architecture-ARM64-orange?style=flat)](#сборка-из-исходников)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev)
@@ -26,9 +26,9 @@
 
 В отличие от обычного MTProto-прокси, встроенный `tg-ws-proxy` инкапсулирует трафик Telegram в защищённый WebSocket over TLS через Cloudflare. Если провайдер блокирует и этот маршрут, отдельный движок `nfqws` выполняет десинхронизацию DPI для нужных HTTPS-соединений.
 
-## Статус 0.0.6
+## Статус 0.0.7
 
-> **Ранняя тестовая версия.** Реализованы Telegram-прокси с доступом из LAN, узкий DPI-обход Cloudflare-адресов `kws*.pclead.co.uk` и полноэкранный терминальный интерфейс для управления демоном. Полноценные списки YouTube/Discord, UCI, procd и автоматическое обновление баз появятся в следующих итерациях.
+> **Ранняя тестовая версия.** Реализованы Telegram-прокси с доступом из LAN, узкий DPI-обход Cloudflare endpoint для Telegram и полноэкранный терминальный интерфейс для управления демоном. Полноценные списки YouTube/Discord, UCI, procd и автоматическое обновление баз появятся в следующих итерациях.
 
 ## Возможности
 
@@ -39,7 +39,7 @@
 - **Минимальная зона перехвата:** в NFQUEUE отправляются только первые пакеты TCP/443 к разрешённым Cloudflare-адресам Telegram; весь остальной трафик не затрагивается.
 - **Изолированные правила:** используется отдельная nftables-таблица `inet zapretify`; правила `fw4` и сторонних сервисов не перезаписываются.
 - **Чистая остановка:** при завершении демон останавливает `nfqws` и удаляет только свою таблицу.
-- **Маленький размер:** статический ARM64-бинарник версии 0.0.6 занимает **5 374 078 байт (около 5,13 МиБ)**, `nfqws` — около **123 КиБ**.
+- **Маленький размер:** статический ARM64-бинарник версии 0.0.7 занимает около **5,13 МиБ**, `nfqws` — около **123 КиБ**. Точный размер зависит от сборки.
 - **Без GUI и тяжёлых библиотек:** нет WebView, Lua-интерфейса, Python, `sing-box` или отдельного веб-сервера. Терминальный UI встроен в тот же бинарник.
 
 ## Как это работает
@@ -47,13 +47,13 @@
 ```mermaid
 graph LR
     Phone["Telegram на телефоне"] -->|"MTProto через LAN"| Daemon["Zapretify на роутере"]
-    Daemon -->|"WebSocket over TLS"| CF["Cloudflare / kws*.pclead.co.uk"]
+    Daemon -->|"WebSocket over TLS"| CF["Cloudflare endpoint"]
     CF --> TG["Дата-центры Telegram"]
     Daemon --> NFQWS["nfqws + NFQUEUE"]
     NFQWS -->|"DPI-desync для TCP/443 к Cloudflare"| CF
 ```
 
-DPI-модуль создаёт hostlist с `pclead.co.uk`, разрешает IPv4-адреса `kws1…kws5.pclead.co.uk` и `kws203.pclead.co.uk`, затем запускает `nfqws` со стратегией:
+DPI-модуль создаёт ограниченный hostlist для Cloudflare endpoint, разрешает только необходимые IPv4-адреса и запускает `nfqws` со стратегией:
 
 ```text
 --dpi-desync=fake
@@ -110,14 +110,14 @@ set +a
 /tmp/zapretify-openwrt </dev/null >/tmp/zapretify-openwrt-console.log 2>&1 &
 ```
 
-Проверка:
+Проверка правил и маршрута:
 
 ```sh
 nft list table inet zapretify
-wget -4 --no-check-certificate -O /dev/null -T 12 https://kws2.pclead.co.uk/apiws
+zapretify
 ```
 
-HTTP-ответ вроде `400`, `404` или `426` означает, что TLS и HTTP уже проходят; признак проблемы — прежний `Connection timed out`.
+В терминальном меню выберите **«Проверить Cloudflare»**. HTTP-ответ вроде `400`, `404` или `426` означает, что TLS и HTTP уже проходят; признак проблемы — `Connection timed out`.
 
 ## Терминальный интерфейс
 
@@ -183,7 +183,7 @@ make build
 Результат:
 
 ```text
-dist/zapretify-openwrt-v0.0.6-linux-arm64
+dist/zapretify-openwrt-v0.0.7-linux-arm64
 ```
 
 Оригинальный движок загружается отдельно. Скрипт проверяет SHA-256 и архива, и извлечённого `nfqws`:
@@ -203,6 +203,7 @@ sh scripts/fetch-engine.sh
 - [x] **0.0.4:** рабочая стратегия `fake` с SNI `www.google.com`.
 - [x] **0.0.5:** опциональный фиксированный Cloudflare IPv4 для провайдеров, блокирующих часть CDN.
 - [x] **0.0.6:** полноэкранный терминальный интерфейс и команда `zapretify` без второй копии бинарника.
+- [x] **0.0.7:** публичная документация без раскрытия используемого Cloudflare endpoint.
 - [ ] Автоматическая проверка нескольких Cloudflare IP вместо ручного `ZAPRETIFY_CF_IPV4`.
 - [ ] Полноценные списки YouTube, Discord и пользовательских доменов.
 - [ ] Выбор стратегий и диагностика маршрута прямо на роутере.

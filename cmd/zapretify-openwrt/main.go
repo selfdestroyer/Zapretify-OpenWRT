@@ -16,7 +16,7 @@ import (
 	"github.com/selfdestroyer/Zapretify-OpenWRT/core/tui"
 )
 
-const version = "0.0.6"
+const version = "0.0.7"
 
 func envOrDefault(key, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(key)); value != "" {

@@ -290,29 +290,23 @@ func tcpFallback(client net.Conn, dst string, relayInit []byte, cltDec, cltEnc, 
 		}()
 		for {
 			n, err := r.Read(buf)
-			if err != nil {
-				return
-			}
-			for {
-				n, err := r.Read(buf)
-				if n > 0 {
-					lastActivity.Store(time.Now().UnixNano())
-					downPending += int64(n)
-					if downPending >= statsFlushBytes {
-						atomic.AddInt64(&stats.bytesDown, downPending)
-						downPending = 0
-					}
-					chunk := buf[:n]
-					tgDec.XORKeyStream(chunk, chunk)
-					cltEnc.XORKeyStream(chunk, chunk)
-					_ = client.SetWriteDeadline(time.Now().Add(ioIdleTimeout))
-					if _, werr := client.Write(chunk); werr != nil {
-						return
-					}
+			if n > 0 {
+				lastActivity.Store(time.Now().UnixNano())
+				downPending += int64(n)
+				if downPending >= statsFlushBytes {
+					atomic.AddInt64(&stats.bytesDown, downPending)
+					downPending = 0
 				}
-				if err != nil {
+				chunk := buf[:n]
+				tgDec.XORKeyStream(chunk, chunk)
+				cltEnc.XORKeyStream(chunk, chunk)
+				_ = client.SetWriteDeadline(time.Now().Add(ioIdleTimeout))
+				if _, werr := client.Write(chunk); werr != nil {
 					return
 				}
+			}
+			if err != nil {
+				return
 			}
 		}
 	}()

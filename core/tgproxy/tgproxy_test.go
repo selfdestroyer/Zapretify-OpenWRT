@@ -11,6 +11,18 @@ import (
 	"time"
 )
 
+func TestCFProxyDialAddressOverride(t *testing.T) {
+	t.Setenv("ZAPRETIFY_CF_IPV4", "104.21.80.254")
+	if got := cfProxyDialAddress("kws2.pclead.co.uk"); got != "104.21.80.254:443" {
+		t.Fatalf("unexpected override address: %s", got)
+	}
+
+	t.Setenv("ZAPRETIFY_CF_IPV4", "not-an-ip")
+	if got := cfProxyDialAddress("kws2.pclead.co.uk"); got != "kws2.pclead.co.uk:443" {
+		t.Fatalf("invalid override must fall back to DNS: %s", got)
+	}
+}
+
 func TestHandshakeAndRelayInit(t *testing.T) {
 	secretHex := "b48c4c7fc559caa2ec22dd91a2a562a7"
 	secret, err := hex.DecodeString(secretHex)

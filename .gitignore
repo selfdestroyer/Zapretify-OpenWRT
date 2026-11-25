@@ -4,3 +4,5 @@ dist/
 *.env
 pass.txt
 *backup*
+.engine/
+build/

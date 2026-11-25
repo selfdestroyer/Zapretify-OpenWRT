@@ -26,7 +26,7 @@ func formatFloat(v float64) string {
 }
 
 func humanBytes(n int64) string {
-	v := math.Abs(n)
+	v := float64(n)
 	units := []string{"B", "KB", "MB", "GB", "TB"}
 	u := 0
 	for math.Abs(v) >= 1024 && u < len(units)-1 {
@@ -46,7 +46,7 @@ func getLinkHost(host string) string {
 	}
 	defer c.Close()
 	la, ok := c.LocalAddr().(*net.UDPAddr)
-	if !ok {
+	if !ok || la.IP == nil {
 		return "127.0.0.1"
 	}
 	return la.IP.String()

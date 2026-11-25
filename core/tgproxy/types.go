@@ -89,7 +89,7 @@ func (s *Stats) summary() string {
 	poolTotal := hits + misses
 	poolS := "n/a"
 	if poolTotal > 0 {
-		poolS = fmt.Sprintf("%d/%d", hits, misses)
+		poolS = fmt.Sprintf("%d/%d", hits, poolTotal)
 	}
 	return fmt.Sprintf(
 		"total=%d active=%d ws=%d tcp_fb=%d cf=%d front=%d bad=%d err=%d pool=%s up=%s down=%s",

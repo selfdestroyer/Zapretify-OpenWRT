@@ -313,8 +313,8 @@ func tcpFallback(client net.Conn, dst string, relayInit []byte, cltDec, cltEnc, 
 
 	<-done
 	close(stopIdleWatchdog)
-	_ = r.Close()
 	_ = client.Close()
+	_ = r.Close()
 	<-done
 	<-idleWatchdogDone
 	return nil

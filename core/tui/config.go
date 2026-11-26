@@ -7,7 +7,11 @@ import (
 	"strings"
 )
 
-const defaultConfigPath = "/tmp/zapretify-openwrt.env"
+const (
+	defaultConfigPath    = "/tmp/zapretify-openwrt.env"
+	defaultUCIConfigPath = "/etc/config/zapretify"
+	defaultServicePath   = "/etc/init.d/zapretify"
+)
 
 func parseEnvLine(line string) (string, string, bool) {
 	line = strings.TrimSpace(line)

@@ -1,5 +1,5 @@
 GO ?= go
-VERSION := 0.1.0
+VERSION := 0.1.1
 BINARY := zapretify-openwrt-v$(VERSION)-linux-arm64
 OUTPUT := dist/$(BINARY)
 

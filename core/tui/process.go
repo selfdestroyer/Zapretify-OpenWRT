@@ -13,8 +13,10 @@ import (
 )
 
 type Manager struct {
-	ExePath    string
-	ConfigPath string
+	ExePath     string
+	ConfigPath  string
+	ServicePath string
+	serviceMode bool
 }
 
 func NewManager() (*Manager, error) {
@@ -26,17 +28,32 @@ func NewManager() (*Manager, error) {
 		exePath = resolved
 	}
 	configPath := strings.TrimSpace(os.Getenv("ZAPRETIFY_CONFIG"))
+	serviceMode := enabled(os.Getenv("ZAPRETIFY_UCI"))
 	if configPath == "" {
 		configPath = defaultConfigPath
+		if _, err := os.Stat(defaultUCIConfigPath); err == nil {
+			configPath = defaultUCIConfigPath
+			serviceMode = true
+		}
 	}
-	return &Manager{ExePath: exePath, ConfigPath: configPath}, nil
+	servicePath := strings.TrimSpace(os.Getenv("ZAPRETIFY_SERVICE"))
+	if servicePath == "" {
+		servicePath = defaultServicePath
+	}
+	return &Manager{ExePath: exePath, ConfigPath: configPath, ServicePath: servicePath, serviceMode: serviceMode}, nil
 }
 
 func (m *Manager) Values() (map[string]string, error) {
+	if m.serviceMode {
+		return loadUCIValues(m.ConfigPath)
+	}
 	return loadValues(m.ConfigPath)
 }
 
 func (m *Manager) Save(updates map[string]string) error {
+	if m.serviceMode {
+		return saveUCIValues(m.ConfigPath, updates)
+	}
 	return saveValues(m.ConfigPath, updates)
 }
 
@@ -96,6 +113,9 @@ func (m *Manager) Start() error {
 	if valueOr(values, "ZAPRETIFY_SECRET", "") == "" {
 		return fmt.Errorf("в %s не задан ZAPRETIFY_SECRET", m.ConfigPath)
 	}
+	if m.serviceMode {
+		return m.runService("start")
+	}
 	defaults := map[string]string{
 		"ZAPRETIFY_LISTEN_ADDR":    "0.0.0.0",
 		"ZAPRETIFY_PORT":           "1443",
@@ -137,6 +157,9 @@ func (m *Manager) Start() error {
 }
 
 func (m *Manager) Stop() error {
+	if m.serviceMode {
+		return m.runService("stop")
+	}
 	pid := m.DaemonPID()
 	if pid == 0 {
 		return nil
@@ -158,10 +181,39 @@ func (m *Manager) Stop() error {
 }
 
 func (m *Manager) Restart() error {
+	if m.serviceMode {
+		return m.runService("restart")
+	}
 	if err := m.Stop(); err != nil {
 		return err
 	}
 	return m.Start()
+}
+
+func (m *Manager) runService(action string) error {
+	if m.ServicePath == "" {
+		return fmt.Errorf("путь к службе OpenWrt не задан")
+	}
+	cmd := execCommand(m.ServicePath, action)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		message := strings.TrimSpace(string(output))
+		if message != "" {
+			return fmt.Errorf("служба %s: %s: %w", action, message, err)
+		}
+		return fmt.Errorf("служба %s: %w", action, err)
+	}
+	wantRunning := action != "stop"
+	for i := 0; i < 25; i++ {
+		if (m.DaemonPID() != 0) == wantRunning {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if wantRunning {
+		return fmt.Errorf("служба %s выполнена, но демон не запустился", action)
+	}
+	return fmt.Errorf("служба остановлена, но процесс демона ещё существует")
 }
 
 func (m *Manager) pidPath() string {

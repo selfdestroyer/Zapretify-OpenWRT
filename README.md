@@ -6,7 +6,7 @@
 
 ### Telegram-прокси для всей локальной сети + десинхронизация DPI через `nfqws`
 
-[![Version](https://img.shields.io/badge/Version-0.1.0-00C853?style=flat)](#статус-011)
+[![Version](https://img.shields.io/badge/Version-0.1.1-00C853?style=flat)](#статус-011)
 [![OpenWrt](https://img.shields.io/badge/OpenWrt-24.10-blue?style=flat&logo=openwrt)](#требования)
 [![Architecture](https://img.shields.io/badge/Architecture-ARM64-orange?style=flat)](#сборка-из-исходников)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat&logo=go)](https://go.dev)
@@ -26,9 +26,9 @@
 
 В отличие от обычного MTProto-прокси, встроенный `tg-ws-proxy` инкапсулирует трафик Telegram в защищённый WebSocket over TLS через Cloudflare. Если провайдер блокирует и этот маршрут, отдельный движок `nfqws` выполняет десинхронизацию DPI для нужных HTTPS-соединений.
 
-## Статус 0.1.0
+## Статус 0.1.1
 
-> **Ранняя тестовая версия.** Реализованы Telegram-прокси с доступом из LAN, восемь списков доменов и IPSet, четыре TCP/443-профиля `nfqws` и автоподбор стратегий. Из меню обновляются оригинальные стратегии и payload Flowseal, списки доменов и полный IPSet; после обновления показываются добавленные, изменённые и удалённые записи. Все горячие клавиши меню распознаются также при включённой русской раскладке. UCI, procd и проверка обновлений по контрольным суммам появятся в следующих итерациях.
+> **Ранняя тестовая версия.** Реализованы Telegram-прокси с доступом из LAN, списки и IPSet, обновление стратегий Flowseal и автоподбор. Добавлены UCI-конфигурация, служба procd, автозапуск и управление службой из терминального меню. Для роутеров с малой flash-памятью поддерживаются сжатые пакеты демона и `nfqws` с распаковкой в `/tmp`. Проверка обновлений по контрольным суммам и полноценный установщик появятся в следующих итерациях.
 
 ## Возможности
 
@@ -44,7 +44,8 @@
 - **Перехват роутера и LAN:** в NFQUEUE отправляются первые пакеты TCP/443 из `output` и `forward`, а `nfqws` фильтрует их по hostlist и IPSet.
 - **Изолированные правила:** используется отдельная nftables-таблица `inet zapretify`; правила `fw4` и сторонних сервисов не перезаписываются.
 - **Чистая остановка:** при завершении демон останавливает `nfqws`, удаляет только свою таблицу и временные payload-файлы.
-- **Маленький размер:** статический ARM64-бинарник версии 0.1.0 занимает **6 684 798 байта (около 6,38 МиБ)**, `nfqws` — около **123 КиБ**. Точный размер зависит от сборки.
+- **Маленький размер:** статический ARM64-бинарник версии 0.1.1 занимает **6 684 798 байта (около 6,38 МиБ)**, `nfqws` — около **123 КиБ**. Gzip-пакет демона — **2 678 580 байт (2,55 МиБ)**; procd может автоматически распаковать его в `/tmp`.
+- **Служба OpenWrt:** настройки хранятся в `/etc/config/zapretify`, procd управляет процессом и перезапускает его после сбоя. Меню использует ту же UCI-конфигурацию и не создаёт параллельный экземпляр.
 - **Без GUI и тяжёлых библиотек:** нет WebView, Lua-интерфейса, Python, `sing-box` или отдельного веб-сервера. Терминальный UI встроен в тот же бинарник.
 
 ## Как это работает
@@ -73,7 +74,7 @@ DPI-модуль запускает четыре профиля TCP/443: Telegra
 ## Требования
 
 - роутер **ARM64**; текущая цель тестирования — **Cudy WR3000**;
-- **OpenWrt 24.10** с `nftables`;
+- **OpenWrt 24.10** с `nftables`, `procd`, UCI и `gzip`;
 - пакеты ядра `kmod-nft-queue` и `kmod-nfnetlink-queue`;
 - root-доступ по SSH;
 - около **6,5 МиБ** для двух бинарников и списков плюс свободная оперативная память для их работы.
@@ -129,6 +130,57 @@ zapretify
 ```
 
 В терминальном меню выберите **«Проверить Telegram»**. HTTP-ответ вроде `400`, `404` или `426` означает, что TLS и HTTP уже проходят; признак проблемы — `Connection timed out`. Если домен Telegram отсутствует в «Моих сайтах», после ошибки появится предложение восстановить его клавишей `A`.
+
+## UCI и служба procd
+
+Постоянная конфигурация находится в `/etc/config/zapretify` с правами `0600`. Шаблон лежит в `openwrt/zapretify.config`, сценарий службы — в `openwrt/zapretify.init`.
+
+```sh
+cp openwrt/zapretify.init /etc/init.d/zapretify
+chmod 755 /etc/init.d/zapretify
+# Перенести шаблон и обязательно задать secret и LAN-адрес:
+cp openwrt/zapretify.config /etc/config/zapretify
+chmod 600 /etc/config/zapretify
+```
+
+Пример секции:
+
+```uci
+config zapretify 'main'
+	option binary '/tmp/zapretify-openwrt'
+	option binary_package '/usr/share/zapretify/zapretify-openwrt.gz'
+	option listen_addr '192.168.2.1'
+	option port '1443'
+	option secret 'замените_на_32_шестнадцатеричных_символа'
+	option dpi '1'
+	option strategy 'working'
+	option nfqws '/tmp/zapretify-nfqws'
+	option nfqws_package '/usr/share/zapretify/nfqws.gz'
+	option lists_dir '/tmp/zapretify-lists'
+	option strategies_dir '/tmp/zapretify-strategies'
+```
+
+Для постоянного хранения пользовательских списков и скачанного каталога замените `lists_dir` и `strategies_dir` на пути в `/etc/zapretify/`, если хватает flash-памяти. В `/tmp` эти данные нужно будет скачать повторно после перезагрузки.
+
+Управление службой:
+
+```sh
+/etc/init.d/zapretify enable   # автозапуск
+/etc/init.d/zapretify start
+/etc/init.d/zapretify stop
+/etc/init.d/zapretify restart
+/etc/init.d/zapretify status
+logread -e zapretify
+```
+
+Если рабочий бинарник отсутствует, служба распаковывает `binary_package` в `/tmp/zapretify-openwrt`; аналогично используется `nfqws_package`. Сжатые файлы создаются так:
+
+```sh
+gzip -9 -c dist/zapretify-openwrt-v0.1.1-linux-arm64 > zapretify-openwrt.gz
+gzip -9 -c .engine/nfqws-linux-arm64 > nfqws.gz
+```
+
+При обнаружении `/etc/config/zapretify` терминальное меню автоматически переходит в UCI-режим и вызывает `/etc/init.d/zapretify`. Для временного `.env`-режима поведение прежнее. Принудительно выбрать UCI можно через `ZAPRETIFY_UCI=1`.
 
 ## Терминальный интерфейс
 
@@ -208,6 +260,9 @@ zapretify
 | `ZAPRETIFY_STRATEGIES_DIR` | `/tmp/zapretify-strategies` | Каталог обновлённых стратегий и payload; при его отсутствии используется встроенный каталог |
 | `ZAPRETIFY_DPI_QUEUE` | `200` | Номер NFQUEUE |
 | `ZAPRETIFY_CF_IPV4` | DNS | Опциональный фиксированный IPv4 Cloudflare только для встроенного CF-прокси |
+| `ZAPRETIFY_CONFIG` | `/tmp/zapretify-openwrt.env` | Путь к `.env`; при обнаружении UCI используется `/etc/config/zapretify` |
+| `ZAPRETIFY_UCI` | авто | `1` включает чтение и сохранение UCI-конфига |
+| `ZAPRETIFY_SERVICE` | `/etc/init.d/zapretify` | Сценарий procd, используемый меню в UCI-режиме |
 
 ## Сборка из исходников
 
@@ -221,7 +276,7 @@ make build
 Результат:
 
 ```text
-dist/zapretify-openwrt-v0.1.0-linux-arm64
+dist/zapretify-openwrt-v0.1.1-linux-arm64
 ```
 
 Оригинальный движок загружается отдельно. Скрипт проверяет SHA-256 и архива, и извлечённого `nfqws`:
@@ -246,10 +301,10 @@ sh scripts/fetch-engine.sh
 - [x] **0.0.9:** восемь списков и IPSet, четыре TCP/443-профиля, проверка восьми сервисов и выбор из пяти финалистов.
 - [x] **0.0.10:** обновление оригинальных стратегий, payload, списков и IPSet из меню с подробным отчётом об изменениях.
 - [x] **0.1.0:** корректное чтение UTF-8 и русские эквиваленты всех горячих клавиш меню.
+- [x] **0.1.1:** UCI, procd, автозапуск и сжатое хранение исполняемых файлов для небольшой flash-памяти.
 - [ ] Автоматическая проверка нескольких Cloudflare IP вместо ручного `ZAPRETIFY_CF_IPV4`.
 - [ ] Диагностика маршрута и повторные замеры для сглаживания случайных сетевых колебаний.
 - [ ] UDP и голосовые профили Discord при подтверждённой поддержке на целевом роутере.
-- [ ] UCI-конфигурация и служба `procd` с автозапуском.
 - [ ] Установщик с необязательным пунктом «Установить LuCI-интерфейс»; минимальная установка остаётся без него.
 - [ ] Безопасные обновления списков и стратегий с контрольными суммами.
 - [ ] Оптимизация постоянной установки во flash без хранения дублей файлов.

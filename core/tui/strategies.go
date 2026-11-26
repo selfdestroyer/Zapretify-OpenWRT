@@ -291,7 +291,7 @@ func probeService(parent context.Context, target serviceTarget, timeout time.Dur
 		result.Error = err.Error()
 		return result
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 Zapretify-OpenWrt/0.1.0")
+	req.Header.Set("User-Agent", "Mozilla/5.0 Zapretify-OpenWrt/0.1.1")
 	response, err := client.Do(req)
 	result.Latency = time.Since(started)
 	if err != nil {

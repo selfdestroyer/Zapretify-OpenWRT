@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/selfdestroyer/Zapretify-OpenWRT/core/lists"
 )
@@ -419,8 +420,39 @@ func readKey() (string, error) {
 		}
 		return "", nil
 	default:
-		return strings.ToLower(string(buffer[0])), nil
+		key := rune(buffer[0])
+		if buffer[0] >= utf8.RuneSelf {
+			encoded := []byte{buffer[0]}
+			for len(encoded) < utf8.UTFMax && !utf8.FullRune(encoded) {
+				if _, err := os.Stdin.Read(buffer[:]); err != nil {
+					return "", err
+				}
+				encoded = append(encoded, buffer[0])
+			}
+			key, _ = utf8.DecodeRune(encoded)
+		}
+		return normalizeHotkey(key), nil
 	}
+}
+
+func normalizeHotkey(key rune) string {
+	switch key {
+	case 'й', 'Й':
+		key = 'q'
+	case 'г', 'Г':
+		key = 'u'
+	case 'ш', 'Ш':
+		key = 'i'
+	case 'ф', 'Ф':
+		key = 'a'
+	case 'к', 'К':
+		key = 'r'
+	case 'о', 'О':
+		key = 'j'
+	case 'л', 'Л':
+		key = 'k'
+	}
+	return strings.ToLower(string(key))
 }
 
 func readInput(title, initial string) (string, bool) {

@@ -317,7 +317,7 @@ func downloadStrategyURL(ctx context.Context, client *http.Client, rawURL string
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Zapretify-OpenWrt/0.0.10")
+	req.Header.Set("User-Agent", "Zapretify-OpenWrt/0.1.0")
 	req.Header.Set("Accept", "application/vnd.github+json, application/octet-stream, text/plain;q=0.9, */*;q=0.1")
 	response, err := client.Do(req)
 	if err != nil {

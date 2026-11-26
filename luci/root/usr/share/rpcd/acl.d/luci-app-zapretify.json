@@ -1,0 +1,21 @@
+{
+  "luci-app-zapretify": {
+    "description": "Grant Zapretify UCI, service and status access to LuCI",
+    "read": {
+      "file": {
+        "/etc/init.d/zapretify": [ "exec" ],
+        "/usr/libexec/zapretify-luci": [ "exec" ],
+        "/tmp/zapretify-strategies/strategies.json": [ "read" ],
+        "/usr/share/zapretify/strategies.json": [ "read" ]
+      },
+      "uci": [ "zapretify" ]
+    },
+    "write": {
+      "file": {
+        "/etc/init.d/zapretify": [ "exec" ],
+        "/usr/libexec/zapretify-luci": [ "exec" ]
+      },
+      "uci": [ "zapretify" ]
+    }
+  }
+}

@@ -34,3 +34,13 @@ func TestQNavigation(t *testing.T) {
 		t.Error("Q on main screen did not quit UI")
 	}
 }
+
+func TestTelegramLinkReturnsToSettings(t *testing.T) {
+	ui := &UI{screen: telegramLinkScreen}
+	if quit := ui.handleKey(normalizeHotkey('й')); quit {
+		t.Fatal("Q on Telegram link screen quit UI")
+	}
+	if ui.screen != settingsScreen || ui.selected != 5 {
+		t.Fatalf("Q returned to screen %v, selection %d", ui.screen, ui.selected)
+	}
+}

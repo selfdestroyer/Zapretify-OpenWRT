@@ -1,0 +1,26 @@
+{
+  "admin/services/zapretify": {
+    "title": "Zapretify",
+    "order": 43,
+    "action": {
+      "type": "view",
+      "path": "zapretify/zapretify"
+    },
+    "depends": {
+      "acl": [ "luci-app-zapretify" ],
+      "uci": { "zapretify": true }
+    }
+  },
+  "admin/services/zapretify/strategies": {
+    "title": "Подбор стратегии",
+    "order": 1,
+    "action": {
+      "type": "view",
+      "path": "zapretify/strategies"
+    },
+    "depends": {
+      "acl": [ "luci-app-zapretify" ],
+      "uci": { "zapretify": true }
+    }
+  }
+}

@@ -93,7 +93,7 @@ func findProcess(exePath string, daemonOnly bool) int {
 				continue
 			}
 			args := bytes.Split(bytes.TrimRight(cmdline, "\x00"), []byte{0})
-			if len(args) == 0 || string(args[0]) != exePath {
+			if len(args) != 1 || string(args[0]) != exePath {
 				continue
 			}
 		}

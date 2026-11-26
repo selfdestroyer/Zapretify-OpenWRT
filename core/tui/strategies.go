@@ -30,20 +30,20 @@ var serviceTargets = []serviceTarget{
 }
 
 type serviceResult struct {
-	Name    string
-	Success bool
-	Latency time.Duration
-	Error   string
+	Name    string        `json:"name"`
+	Success bool          `json:"success"`
+	Latency time.Duration `json:"latency"`
+	Error   string        `json:"error,omitempty"`
 }
 
 type strategyResult struct {
-	ID           string
-	Name         string
-	SuccessCount int
-	TotalCount   int
-	Latency      time.Duration
-	Services     []serviceResult
-	Error        string
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	SuccessCount int             `json:"success_count"`
+	TotalCount   int             `json:"total_count"`
+	Latency      time.Duration   `json:"latency"`
+	Services     []serviceResult `json:"services"`
+	Error        string          `json:"error,omitempty"`
 }
 
 type strategyBenchmark struct {
@@ -57,16 +57,17 @@ type strategyBenchmark struct {
 	summary     string
 	cancel      context.CancelFunc
 	done        chan struct{}
+	statePath   string
 }
 
 type benchmarkSnapshot struct {
-	Running     bool
-	Current     int
-	Total       int
-	CurrentName string
-	Results     []strategyResult
-	Finalists   []strategyResult
-	Summary     string
+	Running     bool             `json:"running"`
+	Current     int              `json:"current"`
+	Total       int              `json:"total"`
+	CurrentName string           `json:"current_name"`
+	Results     []strategyResult `json:"results"`
+	Finalists   []strategyResult `json:"finalists"`
+	Summary     string           `json:"summary"`
 }
 
 func (b *strategyBenchmark) snapshot() benchmarkSnapshot {
@@ -132,6 +133,7 @@ func (u *UI) runBenchmark(ctx context.Context, benchmark *strategyBenchmark, str
 		benchmark.mu.Lock()
 		benchmark.running = false
 		benchmark.mu.Unlock()
+		_ = benchmark.persist()
 		close(benchmark.done)
 	}()
 
@@ -155,6 +157,7 @@ func (u *UI) runBenchmark(ctx context.Context, benchmark *strategyBenchmark, str
 		benchmark.current = i + 1
 		benchmark.currentName = strategy.Name
 		benchmark.mu.Unlock()
+		_ = benchmark.persist()
 
 		result := strategyResult{ID: strategy.ID, Name: strategy.Name, TotalCount: len(serviceTargets)}
 		if err := u.manager.Save(map[string]string{"ZAPRETIFY_STRATEGY": strategy.ID}); err != nil {
@@ -187,6 +190,7 @@ func (u *UI) runBenchmark(ctx context.Context, benchmark *strategyBenchmark, str
 		benchmark.mu.Lock()
 		benchmark.results = append(benchmark.results, result)
 		benchmark.mu.Unlock()
+		_ = benchmark.persist()
 	}
 	cancelled = cancelled || ctx.Err() != nil
 
@@ -291,7 +295,7 @@ func probeService(parent context.Context, target serviceTarget, timeout time.Dur
 		result.Error = err.Error()
 		return result
 	}
-	req.Header.Set("User-Agent", "Mozilla/5.0 Zapretify-OpenWrt/0.1.1")
+	req.Header.Set("User-Agent", "Mozilla/5.0 Zapretify-OpenWrt/0.1.2")
 	response, err := client.Do(req)
 	result.Latency = time.Since(started)
 	if err != nil {

@@ -167,7 +167,7 @@ func download(ctx context.Context, client *http.Client, rawURL string) ([]byte, 
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "Zapretify-OpenWrt/0.1.1")
+	req.Header.Set("User-Agent", "Zapretify-OpenWrt/0.1.2")
 	response, err := client.Do(req)
 	if err != nil {
 		return nil, err

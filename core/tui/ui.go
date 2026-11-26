@@ -1,8 +1,6 @@
 package tui
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"net"
 	"os"
@@ -20,6 +18,7 @@ const (
 	mainScreen screen = iota
 	logsScreen
 	settingsScreen
+	telegramLinkScreen
 	strategiesScreen
 	listsScreen
 )
@@ -85,6 +84,11 @@ func (u *UI) handleKey(key string) bool {
 			u.stopBenchmark(false)
 			return false
 		}
+		if u.screen == telegramLinkScreen {
+			u.screen = settingsScreen
+			u.selected = 5
+			return false
+		}
 		if u.screen == mainScreen {
 			return true
 		}
@@ -133,6 +137,9 @@ func (u *UI) handleKey(key string) bool {
 	case logsScreen:
 		u.screen = mainScreen
 		u.selected = 0
+	case telegramLinkScreen:
+		u.screen = settingsScreen
+		u.selected = 5
 	case settingsScreen:
 		u.handleSettings()
 	case strategiesScreen:
@@ -149,9 +156,12 @@ func (u *UI) moveSelection(delta int) {
 	if u.benchmark != nil && u.benchmark.isRunning() {
 		return
 	}
+	if u.screen == telegramLinkScreen {
+		return
+	}
 	count := len(u.mainItems())
 	if u.screen == settingsScreen {
-		count = 5
+		count = 7
 	}
 	if u.screen == listsScreen {
 		count = len(lists.Tabs)
@@ -183,7 +193,7 @@ func (u *UI) mainItems() []string {
 		"Стратегии DPI",
 		"Списки и IPSet",
 		"Журнал событий",
-		"Настройки",
+		"Настройки Telegram",
 		"Обновить состояние",
 		"Выход",
 	}
@@ -246,17 +256,29 @@ func (u *UI) handleSettings() {
 			return nil
 		})
 	case 3:
-		secret, err := newSecret()
+		u.revealSecret = !u.revealSecret
+	case 4:
+		wasRunning := u.manager.DaemonPID() != 0
+		secret, err := NewSecret()
 		if err == nil {
 			err = u.manager.Save(map[string]string{"ZAPRETIFY_SECRET": secret})
+		}
+		if err == nil && wasRunning {
+			err = u.manager.Restart()
 		}
 		if err != nil {
 			u.message = "Ошибка: " + err.Error()
 		} else {
 			u.revealSecret = true
-			u.message = "Секрет изменён. Обновите профиль Telegram и перезапустите демон"
+			u.message = "Секрет изменён, ссылка обновлена. Обновите профиль Telegram"
+			if wasRunning {
+				u.message += ". Демон перезапущен"
+			}
 		}
-	case 4:
+	case 5:
+		u.screen = telegramLinkScreen
+		u.selected = 0
+	case 6:
 		u.screen = mainScreen
 		u.selected = 0
 	}
@@ -292,6 +314,8 @@ func (u *UI) render() {
 		u.renderLogs()
 	case settingsScreen:
 		u.renderSettings()
+	case telegramLinkScreen:
+		u.renderTelegramLink()
 	case strategiesScreen:
 		u.renderStrategies()
 	case listsScreen:
@@ -363,18 +387,20 @@ func (u *UI) renderSettings() {
 	if err != nil {
 		u.message = "Ошибка конфигурации: " + err.Error()
 	}
-	secret := "********"
+	secret := "******** — показать"
 	if u.revealSecret {
-		secret = valueOr(values, "ZAPRETIFY_SECRET", "не задан")
+		secret = valueOr(values, "ZAPRETIFY_SECRET", "не задан") + " — скрыть"
 	}
 	items := []string{
 		"LAN-адрес:       " + valueOr(values, "ZAPRETIFY_LISTEN_ADDR", "0.0.0.0"),
 		"Порт:            " + valueOr(values, "ZAPRETIFY_PORT", "1443"),
 		"Cloudflare IPv4: " + valueOr(values, "ZAPRETIFY_CF_IPV4", "DNS"),
-		"Секрет:          " + secret + " — сгенерировать новый",
+		"Секрет:          " + secret,
+		"Сгенерировать новый секрет",
+		"Сформировать ссылку для подключения",
 		"Назад",
 	}
-	fmt.Print("\x1b[1mНастройки\x1b[0m\n\n")
+	fmt.Print("\x1b[1mНастройки Telegram\x1b[0m\n\n")
 	for i, item := range items {
 		if i == u.selected {
 			fmt.Printf("\x1b[36m › %s\x1b[0m\n", item)
@@ -382,9 +408,31 @@ func (u *UI) renderSettings() {
 			fmt.Printf("   %s\n", item)
 		}
 	}
-	fmt.Print("\nПосле изменения параметров нужен перезапуск. Секрет хранится с правами 0600.\n")
+	fmt.Print("\nПосле изменения адреса, порта или Cloudflare IP нужен перезапуск.\n")
+	fmt.Print("Новый секрет применяется сразу: работающий демон перезапускается автоматически.\n")
 	u.renderMessage()
-	fmt.Print("\nEnter — изменить · Q — назад\n")
+	fmt.Print("\nEnter — выбрать · Q — назад\n")
+}
+
+func (u *UI) renderTelegramLink() {
+	values, err := u.manager.Values()
+	if err != nil {
+		fmt.Printf("Ошибка конфигурации: %v\n", err)
+	} else {
+		link, httpsLink, linkErr := TelegramLinks(values)
+		if linkErr != nil {
+			fmt.Printf("Не удалось сформировать ссылку: %v\n", linkErr)
+		} else {
+			fmt.Print("\x1b[1mПодключение Telegram-прокси\x1b[0m\n\n")
+			fmt.Print("Основная ссылка (выделите и скопируйте):\n\n")
+			fmt.Printf("%s\n\n", link)
+			fmt.Print("Для открытия через браузер:\n\n")
+			fmt.Printf("%s\n\n", httpsLink)
+			fmt.Print("\x1b[33mСсылка содержит секрет. Не публикуйте её и передавайте только доверенным устройствам.\x1b[0m\n")
+		}
+	}
+	u.renderMessage()
+	fmt.Print("\nEnter/Q — назад к настройкам Telegram\n")
 }
 
 func (u *UI) renderMessage() {
@@ -483,14 +531,6 @@ func readInput(title, initial string) (string, bool) {
 			}
 		}
 	}
-}
-
-func newSecret() (string, error) {
-	data := make([]byte, 16)
-	if _, err := rand.Read(data); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(data), nil
 }
 
 func enabled(value string) bool {

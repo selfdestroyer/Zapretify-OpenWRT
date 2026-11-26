@@ -1,0 +1,148 @@
+#!/bin/sh
+
+lists_dir=$(uci -q get zapretify.main.lists_dir)
+lists_dir=${lists_dir:-/tmp/zapretify-lists}
+state_path=/tmp/zapretify-autoselect.json
+pid_path=/tmp/zapretify-autoselect.pid
+log_path=/tmp/zapretify-autoselect.log
+
+find_binary() {
+	binary=$(uci -q get zapretify.main.binary)
+	binary=${binary:-/usr/sbin/zapretify-openwrt}
+	if [ ! -x "$binary" ] && [ -x /tmp/zapretify-openwrt ]; then
+		binary=/tmp/zapretify-openwrt
+	fi
+	if [ ! -x "$binary" ]; then
+		echo "Zapretify executable not found: $binary" >&2
+		return 1
+	fi
+	printf '%s\n' "$binary"
+}
+
+daemon_running() {
+	/etc/init.d/zapretify status 2>/dev/null | grep -q 'running'
+}
+
+autoselect_running() {
+	[ -r "$pid_path" ] || return 1
+	read -r pid < "$pid_path" || return 1
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+ipset_mode() {
+	if [ ! -s "$lists_dir/ipset-all.txt" ]; then
+		printf 'any'
+		return
+	fi
+	IFS= read -r first_line < "$lists_dir/ipset-all.txt" || true
+	case "$first_line" in
+		*203.0.113.113*) printf 'none' ;;
+		*) printf 'loaded' ;;
+	esac
+}
+
+case "${1:-}" in
+	status)
+		daemon=0
+		nfqws=0
+		autostart=0
+		daemon_running && daemon=1
+		pidof zapretify-nfqws >/dev/null 2>&1 && nfqws=1
+		[ -L /etc/rc.d/S99zapretify ] && autostart=1
+		printf '{"daemon":%d,"nfqws":%d,"autostart":%d,"ipset_mode":"%s","version":"0.1.2"}\n' "$daemon" "$nfqws" "$autostart" "$(ipset_mode)"
+		;;
+	telegram-link)
+		binary=$(find_binary) || exit 1
+		"$binary" telegram-link
+		;;
+	generate-secret)
+		binary=$(find_binary) || exit 1
+		secret=$("$binary" generate-secret) || exit 1
+		case "$secret" in
+			*[!0-9a-fA-F]*|'') echo 'Invalid generated secret' >&2; exit 1 ;;
+		esac
+		[ "${#secret}" -eq 32 ] || { echo 'Invalid generated secret length' >&2; exit 1; }
+		uci set zapretify.main.secret="$secret" || exit 1
+		uci commit zapretify || exit 1
+		if daemon_running; then
+			/etc/init.d/zapretify restart || exit 1
+		fi
+		printf '%s\n' "$secret"
+		;;
+	autoselect-start)
+		if autoselect_running; then
+			exit 0
+		fi
+		binary=$(find_binary) || exit 1
+		rm -f "$state_path" "$log_path"
+		: > "$log_path"
+		chmod 600 "$log_path"
+		setsid "$binary" autoselect >"$log_path" 2>&1 </dev/null &
+		pid=$!
+		printf '%s\n' "$pid" > "$pid_path"
+		chmod 600 "$pid_path"
+		sleep 1
+		if ! kill -0 "$pid" 2>/dev/null; then
+			echo 'Autoselect failed to start:' >&2
+			sed -n '1,20p' "$log_path" >&2
+			exit 1
+		fi
+		;;
+	autoselect-status)
+		if [ -r "$state_path" ]; then
+			cat "$state_path"
+		elif autoselect_running; then
+			printf '{"running":true,"current":0,"total":0,"current_name":"Подготовка","results":[],"finalists":[],"summary":""}\n'
+		else
+			printf '{"running":false,"current":0,"total":0,"current_name":"","results":[],"finalists":[],"summary":"Результат недоступен. Запустите подбор заново."}\n'
+		fi
+		;;
+	autoselect-cancel)
+		if autoselect_running; then
+			read -r pid < "$pid_path"
+			kill "$pid" || exit 1
+		fi
+		;;
+	autoselect-apply)
+		if autoselect_running; then
+			echo 'Stop autoselect before applying a strategy' >&2
+			exit 1
+		fi
+		[ -n "${2:-}" ] || { echo 'Strategy ID is required' >&2; exit 2; }
+		binary=$(find_binary) || exit 1
+		"$binary" apply-strategy "$2"
+		;;
+	set-autostart)
+		case "${2:-}" in
+			1|enable) /etc/init.d/zapretify enable ;;
+			0|disable) /etc/init.d/zapretify disable ;;
+			*) echo 'unknown autostart mode' >&2; exit 2 ;;
+		esac
+		;;
+	set-ipset-mode)
+		mode=${2:-}
+		case "$mode" in
+			none|loaded|any) ;;
+			*) echo 'unknown IPSet mode' >&2; exit 2 ;;
+		esac
+		mkdir -p "$lists_dir" || exit 1
+		tmp="$lists_dir/ipset-all.txt.luci.tmp"
+		case "$mode" in
+			none) printf '203.0.113.113/32\n' > "$tmp" ;;
+			any) : > "$tmp" ;;
+			loaded)
+				if [ ! -s "$lists_dir/ipset-all.txt.backup" ]; then
+					echo 'IPSet is not downloaded yet' >&2
+					exit 1
+				fi
+				cp "$lists_dir/ipset-all.txt.backup" "$tmp" || exit 1
+				;;
+		esac
+		chmod 644 "$tmp"
+		mv "$tmp" "$lists_dir/ipset-all.txt"
+		;;
+	*)
+		echo 'usage: zapretify-luci status | telegram-link | generate-secret | autoselect-start|status|cancel|apply | set-autostart | set-ipset-mode' >&2
+		exit 2
+		;;
+esac

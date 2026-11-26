@@ -16,7 +16,7 @@ import (
 	"github.com/selfdestroyer/Zapretify-OpenWRT/core/tui"
 )
 
-const version = "0.1.1"
+const version = "0.1.2"
 
 func envOrDefault(key, fallback string) string {
 	if value := strings.TrimSpace(os.Getenv(key)); value != "" {
@@ -50,6 +50,14 @@ func normalizedSecret(value string) (string, error) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] != "ui" {
+		if handled, code := runCommand(os.Args[1:]); handled {
+			if code != 0 {
+				os.Exit(code)
+			}
+			return
+		}
+	}
 	if (len(os.Args) > 1 && os.Args[1] == "ui") || os.Args[0] == "zapretify" || strings.HasSuffix(os.Args[0], "/zapretify") {
 		if err := tui.Run(version); err != nil {
 			fmt.Fprintln(os.Stderr, err)
